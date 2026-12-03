@@ -77,6 +77,10 @@ python -m pip install pytest
 python -m pytest tests/ -v
 ```
 
+The suite includes 20 OWASP-profile request-signature cases across SQLi,
+NoSQL, XSS, template injection, path traversal, sensitive-file requests,
+command/file inclusion, and SSRF patterns.
+
 To open the demo page and try its safe and blocked-request links:
 
 ```bash
