@@ -2,11 +2,11 @@ from collections import defaultdict
 import time
 
 class AnomalyDetection:
-    def __init__(self, threshold=10):
+    def __init__(self, threshold=10, time_window=60):
         self.threshold = threshold
         self.request_count = defaultdict(int)
         self.last_reset = time.time()
-        self.reset_interval = 60  # Reset counters every 60 seconds
+        self.reset_interval = time_window
 
     def is_anomalous(self, request):
         current_time = time.time()

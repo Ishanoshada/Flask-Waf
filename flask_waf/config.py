@@ -15,6 +15,13 @@ class WAFConfig:
         self.blocked_countries = []  # List of country codes to block
         self.rate_limit = 100  # Requests per minute
         self.geoip_database_path = 'path/to/geoip/database'
+        self.content_security_policy = None
+        self.anomaly_detection = {
+            'request_threshold': 10,
+            'time_window': 60,
+        }
+        self.route_configs = {}
+        self.owasp_top10 = False
 
     def load_from_file(self, config_file):
         with open(config_file, 'r') as f:

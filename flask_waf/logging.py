@@ -7,10 +7,18 @@ class WAFLogger:
     def __init__(self, log_file='waf.log'):
         self.logger = logging.getLogger('flask_waf')
         self.logger.setLevel(logging.INFO)
+        self.file_handler = None
+        self.set_log_file(log_file)
+
+    def set_log_file(self, log_file):
+        if self.file_handler is not None:
+            self.logger.removeHandler(self.file_handler)
+            self.file_handler.close()
         handler = logging.FileHandler(log_file)
         formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
         handler.setFormatter(formatter)
         self.logger.addHandler(handler)
+        self.file_handler = handler
 
     def log_request(self, req):
         log_data = {

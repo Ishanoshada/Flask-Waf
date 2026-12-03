@@ -1,2 +1,6 @@
-/dist
-/flask_waf.egg-info
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+dist/
+*.egg-info/
