@@ -12,6 +12,14 @@ class WAFConfig:
         self.max_query_params = 100
         self.max_headers = 100
         self.required_headers = ['Host', 'User-Agent']
+        self.security_headers = {
+            'X-Frame-Options': 'SAMEORIGIN',
+            'X-XSS-Protection': '1; mode=block',
+            'X-Content-Type-Options': 'nosniff',
+            'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+        }
         self.blocked_countries = []  # List of country codes to block
         self.rate_limit = 100  # Requests per minute
         self.geoip_database_path = 'path/to/geoip/database'
@@ -29,7 +37,12 @@ class WAFConfig:
         
         for key, value in config_data.items():
             if hasattr(self, key):
-                setattr(self, key, value)
+                if key == 'security_headers':
+                    if not isinstance(value, dict):
+                        raise TypeError('security_headers must be a mapping')
+                    self.security_headers.update(value)
+                else:
+                    setattr(self, key, value)
 
     def save_to_file(self, config_file):
         config_data = {key: value for key, value in self.__dict__.items() if not key.startswith('__')}

@@ -5,7 +5,7 @@ from flask import abort, g, request
 from .rules import RuleEngine
 from .logging import WAFLogger
 from .config import WAFConfig
-from .rate_limiter import RateLimiter
+from .rate_limiter import RateLimiter, RateLimiterBackend
 from .session_protection import SessionProtection
 from .content_security import ContentSecurityPolicy
 from .threat_intelligence import ThreatIntelligence
@@ -19,13 +19,20 @@ class WAF:
         'max_query_params',
         'max_headers',
         'required_headers',
+        'security_headers',
         'rate_limit',
         'content_security_policy',
         'anomaly_detection',
         'owasp_top10',
     }
 
-    def __init__(self, app=None, config=None, config_file=None):
+    def __init__(
+        self,
+        app=None,
+        config=None,
+        config_file=None,
+        rate_limiter_backend=None,
+    ):
         self.app = app
         self.config = WAFConfig()
         if config_file:
@@ -33,11 +40,28 @@ class WAF:
         if config:
             for key, value in config.items():
                 if hasattr(self.config, key):
-                    setattr(self.config, key, value)
+                    if key == 'security_headers':
+                        if not isinstance(value, dict):
+                            raise TypeError('security_headers must be a mapping')
+                        self.config.security_headers.update(value)
+                    else:
+                        setattr(self.config, key, value)
+        if rate_limiter_backend is not None and not isinstance(
+            rate_limiter_backend,
+            RateLimiterBackend,
+        ):
+            raise TypeError(
+                'rate_limiter_backend must be a RateLimiterBackend instance'
+            )
         self._validate_route_configs()
+        self._validate_security_headers(self.config.security_headers, 'global')
         self.rule_engine = RuleEngine()
         self.logger = WAFLogger()
-        self.rate_limiter = RateLimiter(self.config.rate_limit, 60)  # 60 seconds window
+        self.rate_limiter = RateLimiter(
+            self.config.rate_limit,
+            60,
+            backend=rate_limiter_backend,
+        )
         self._route_rate_limiters = {}
         self._route_anomaly_detectors = {}
         self._route_state_lock = Lock()
@@ -76,8 +100,29 @@ class WAF:
             for key in ('anomaly_detection', 'content_security_policy'):
                 if key in overrides and not isinstance(overrides[key], dict):
                     raise TypeError(f'{key} for route {path!r} must be a mapping')
+            if 'security_headers' in overrides:
+                self._validate_security_headers(
+                    overrides['security_headers'],
+                    f'route {path!r}',
+                )
             if 'owasp_top10' in overrides and not isinstance(overrides['owasp_top10'], bool):
                 raise TypeError(f'owasp_top10 for route {path!r} must be a boolean')
+
+    @staticmethod
+    def _validate_security_headers(headers, scope):
+        if not isinstance(headers, dict):
+            raise TypeError(f'security_headers for {scope} must be a mapping')
+        for name, value in headers.items():
+            if not isinstance(name, str) or not name:
+                raise TypeError(f'security header names for {scope} must be strings')
+            if name.lower() == 'content-security-policy':
+                raise ValueError(
+                    'configure Content-Security-Policy with content_security_policy'
+                )
+            if value is not None and not isinstance(value, str):
+                raise TypeError(
+                    f'security header values for {scope} must be strings or None'
+                )
 
     def _get_request_config(self):
         config_cache = g.setdefault('_flask_waf_config_cache', {})
@@ -178,7 +223,11 @@ class WAF:
                 if cached is None or cached[0] != config.rate_limit:
                     cached = (
                         config.rate_limit,
-                        RateLimiter(config.rate_limit, 60),
+                        self.rate_limiter.for_limit(
+                            config.rate_limit,
+                            60,
+                            namespace=f'route:{request.path}',
+                        ),
                     )
                     self._route_rate_limiters[request.path] = cached
                 limiter = cached[1]
@@ -210,14 +259,15 @@ class WAF:
             abort(403, description="Request blocked due to anomalous behavior")
 
     def add_security_headers(self, response):
-        response.headers['X-Frame-Options'] = 'SAMEORIGIN'
-        response.headers['X-XSS-Protection'] = '1; mode=block'
-        response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains; preload'
-        response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
-        response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'
-        
         config = self._get_request_config()
+        for name, value in config.security_headers.items():
+            if value is None:
+                response.headers.pop(name, None)
+            elif name.lower() == 'strict-transport-security' and not request.is_secure:
+                response.headers.pop(name, None)
+            else:
+                response.headers[name] = value
+
         if config.content_security_policy is None:
             csp_header = self.csp.generate_csp_header()
         else:

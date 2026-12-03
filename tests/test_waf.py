@@ -373,3 +373,62 @@ def test_route_specific_rate_limit_and_anomaly_settings(tmp_path, monkeypatch):
     assert client.get('/limited').status_code == 429
     assert client.get('/sensitive').status_code == 200
     assert client.get('/sensitive').status_code == 403
+
+
+def test_security_headers_are_configurable_and_hsts_is_https_only(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = Flask(__name__)
+    app.add_url_rule('/', 'index', lambda: 'ok')
+    WAF(
+        app,
+        config={
+            'anomaly_detection': {'request_threshold': 1000},
+            'security_headers': {
+                'X-Frame-Options': 'DENY',
+                'X-XSS-Protection': None,
+                'Strict-Transport-Security': 'max-age=600',
+            },
+        },
+    )
+    client = app.test_client()
+
+    http_response = client.get('/', base_url='http://localhost')
+    https_response = client.get('/', base_url='https://localhost')
+
+    assert http_response.headers['X-Frame-Options'] == 'DENY'
+    assert 'X-XSS-Protection' not in http_response.headers
+    assert 'Strict-Transport-Security' not in http_response.headers
+    assert https_response.headers['Strict-Transport-Security'] == 'max-age=600'
+
+
+def test_route_security_headers_override_global_and_can_be_disabled(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = Flask(__name__)
+    app.add_url_rule('/', 'index', lambda: 'ok')
+    app.add_url_rule('/private', 'private', lambda: 'ok')
+    WAF(
+        app,
+        config={
+            'anomaly_detection': {'request_threshold': 1000},
+            'security_headers': {
+                'X-Frame-Options': 'SAMEORIGIN',
+                'Referrer-Policy': 'strict-origin-when-cross-origin',
+                'Strict-Transport-Security': None,
+            },
+            'route_configs': {
+                '/private': {
+                    'security_headers': {
+                        'X-Frame-Options': 'DENY',
+                        'Referrer-Policy': None,
+                    },
+                },
+            },
+        },
+    )
+    client = app.test_client()
+
+    response = client.get('/private', base_url='https://localhost')
+
+    assert response.headers['X-Frame-Options'] == 'DENY'
+    assert 'Referrer-Policy' not in response.headers
+    assert 'Strict-Transport-Security' not in response.headers
